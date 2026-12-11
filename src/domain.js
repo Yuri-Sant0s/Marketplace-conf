@@ -212,4 +212,162 @@ function completeness(companyId) {
 }
 const machineTypeName = (key) => (MACHINE_TYPES.find((m) => m[0] === key) || [])[1] || key;
 
-module.exports = { track, uniqueSlug, reindexCompany, setPublicCoords, searchCompanies, searchServices, getCompanyFull, publicAddress, completeness, attachCategories, BASE_SELECT, machineTypeName };
+// Reputation calculation
+function calculateReputation(workerId) {
+  const wp = db.prepare('SELECT * FROM worker_profiles WHERE user_id=?').get(workerId);
+  if (!wp) return { score: 0, rating: 0, completed: 0, total: 0 };
+  const rating = wp.average_rating || 0;
+  const completed = wp.completed_jobs || 0;
+  const total = wp.total_ratings || 0;
+  // Score: rating * 10 + completed * 0.5 + total * 0.1
+  const score = Math.round(rating * 10 + completed * 0.5 + total * 0.1);
+  return { score, rating, completed, total };
+}
+
+function updateWorkerReputation(userId) {
+  const wp = db.prepare('SELECT * FROM worker_profiles WHERE user_id=?').get(userId);
+  if (!wp) return;
+
+  // Recalculate from recent reviews
+  const reviews = db.prepare(
+    `SELECT rating FROM reviews WHERE reviewee_id=? AND type='job'`
+  ).all(userId);
+
+  if (reviews.length === 0) {
+    wp.average_rating = 0;
+    wp.total_ratings = 0;
+  } else {
+    const sum = reviews.reduce((acc, r) => acc + r.rating, 0);
+    wp.average_rating = Math.round((sum / reviews.length) * 100) / 100; // 2 decimal places
+    wp.total_ratings = reviews.length;
+  }
+
+  // Recalculate completed_jobs from quote requests with status 'respondido'
+  const completed = db.prepare(
+    `SELECT COUNT(*) n FROM quote_requests WHERE user_id=? AND status='respondido'`
+  ).get(userId).n;
+  wp.completed_jobs = completed;
+
+  // Recalculate score
+  const score = Math.round(wp.average_rating * 10 + wp.completed_jobs * 0.5 + wp.total_ratings * 0.1);
+
+  db.prepare('UPDATE worker_profiles SET average_rating=?, total_ratings=?, completed_jobs=?, score=?, updated_at=? WHERE user_id=?')
+    .run(wp.average_rating, wp.total_ratings, wp.completed_jobs, score, new Date().toISOString(), userId);
+}
+
+function getTopFreelancers(p = {}) {
+  const limit = Math.min(20, p.limit || 10);
+  const offset = Math.max(0, (p.page || 1) - 1) * limit;
+
+  // Get freelancers with enough ratings (at least 1)
+  const where = ["u.role='freelancer' AND wp.total_ratings > 0"], args = [];
+
+  if (p.min_rating) {
+    where.push("wp.average_rating >= ?");
+    args.push(p.min_rating);
+  }
+
+  if (p.min_completed) {
+    where.push("wp.completed_jobs >= ?");
+    args.push(p.min_completed);
+  }
+
+  const order = p.order === 'reputation' ? 'wp.score DESC' : (p.order === 'rating' ? 'wp.average_rating DESC' : 'wp.completed_jobs DESC');
+
+  const count = db.prepare(
+    `SELECT COUNT(*) n FROM users u JOIN worker_profiles wp ON wp.user_id=u.id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}`
+  ).get(...args).n;
+
+  const rows = db.prepare(
+    `SELECT u.id,u.name,u.email,u.role,
+      wp.hourly_rate,wp.skills,wp.completed_jobs,wp.average_rating,wp.total_ratings,wp.score,
+      (SELECT COUNT(*) FROM reviews r WHERE r.reviewee=u.id AND r.type='job') AS review_count_db
+    FROM users u JOIN worker_profiles wp ON wp.user_id=u.id ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+    ORDER BY ${order} LIMIT ? OFFSET ?`
+  ).all(...args, limit, offset);
+
+  rows.forEach(r => { r.reputation = calculateReputation(r.id); });
+
+  return { rows, total: count, page: p.page || 1, perPage: limit, pages: Math.max(1, Math.ceil(count / limit)) };
+}
+
+// Worker profile functions
+function getWorkerProfile(userId) {
+  const wp = db.prepare('SELECT * FROM worker_profiles WHERE user_id=?').get(userId);
+  if (!wp) return null;
+  const user = db.prepare('SELECT id,name,email,role FROM users WHERE id=?').get(userId);
+  if (!user) return null;
+  return { ...wp, user };
+}
+
+function createWorkerProfile(userId, initialData = {}) {
+  const now = new Date().toISOString();
+  const skills = initialData.skills || '[]';
+  const hourly_rate = initialData.hourly_rate || null;
+
+  db.prepare('INSERT INTO worker_profiles(user_id,bio,hourly_rate,skills,completed_jobs,average_rating,total_ratings,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run(userId, initialData.bio || null, hourly_rate, skills, 0, 0, 0, now, now);
+
+  return getWorkerProfile(userId);
+}
+
+function updateWorkerProfile(userId, data) {
+  const sets = [];
+  const values = [];
+
+  if (data.bio !== undefined) { sets.push('bio=?'); values.push(data.bio); }
+  if (data.hourly_rate !== undefined) { sets.push('hourly_rate=?'); values.push(data.hourly_rate); }
+  if (data.skills !== undefined) { sets.push('skills=?'); values.push(data.skills); }
+  if (data.isDirty) { sets.push('updated_at=?'); values.push(new Date().toISOString()); }
+
+  if (sets.length === 0) return getWorkerProfile(userId);
+
+  values.push(userId);
+  db.prepare(`UPDATE worker_profiles SET ${sets.join(', ')} WHERE user_id=?`).run(...values);
+
+  return getWorkerProfile(userId);
+}
+
+// Rate a freelancer/review
+function addReview(reviewerId, revieweeId, rating, title, comment, type = 'job', companyId = null) {
+  if (rating < 1 || rating > 5) throw new Error('Rating must be between 1 and 5');
+
+  const result = db.prepare(
+    `INSERT INTO reviews(reviewer_id,reviewee_id,rating,title,comment,type,company_id) VALUES(?,?,?,?,?,?,?)`
+  ).run(reviewerId, revieweeId, rating, title, comment, type, companyId);
+
+  // Update worker reputation
+  updateWorkerReputation(revieweeId);
+
+  return result;
+}
+
+function getFreelancerReviews(userId, p = {}) {
+  const limit = Math.min(20, p.limit || 10);
+  const offset = Math.max(0, (p.page || 1) - 1) * limit;
+
+  const where = ["reviewee_id=?"], args = [userId];
+  if (p.type) { where.push('type=?'); args.push(p.type); }
+
+  const count = db.prepare(
+    `SELECT COUNT(*) n FROM reviews WHERE ${where.join(' AND ')}`.replace('?', ...args)
+  ).get(...args).n;
+
+  const rows = db.prepare(
+    `SELECT r.id,r.rating,r.title,r.comment,r.type,r.created_at,
+      u.name AS reviewer_name, u.email AS reviewer_email
+    FROM reviews r JOIN users u ON r.reviewer_id=u.id
+    WHERE ${where.join(' AND ')}
+    ORDER BY r.created_at DESC LIMIT ? OFFSET ?`
+  ).all(...args, limit, offset);
+
+  return { rows, total: count, page: p.page || 1, perPage: limit, pages: Math.max(1, Math.ceil(count / limit)) };
+}
+
+module.exports = {
+  track, uniqueSlug, reindexCompany, setPublicCoords, searchCompanies, searchServices,
+  getCompanyFull, publicAddress, completeness, attachCategories, BASE_SELECT, machineTypeName,
+  calculateReputation, updateWorkerReputation, getTopFreelancers,
+  getWorkerProfile, createWorkerProfile, updateWorkerProfile,
+  addReview, getFreelancerReviews
+};

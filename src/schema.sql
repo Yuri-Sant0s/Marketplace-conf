@@ -6,7 +6,7 @@ CREATE TABLE IF NOT EXISTS users (
   name            TEXT NOT NULL,
   email           TEXT NOT NULL UNIQUE COLLATE NOCASE,
   password_hash   TEXT NOT NULL,
-  role            TEXT NOT NULL DEFAULT 'buscador' CHECK (role IN ('buscador','anunciante','admin')),
+  role            TEXT NOT NULL DEFAULT 'buscador' CHECK (role IN ('buscador','anunciante','admin','freelancer')),
   phone           TEXT,
   active          INTEGER NOT NULL DEFAULT 1,
   lgpd_consent_at TEXT,
@@ -215,6 +215,34 @@ CREATE TABLE IF NOT EXISTS quote_requests (
   created_at  TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS idx_quotes_company ON quote_requests(company_id, created_at);
+
+-- Avaliações de serviços/trabalhos realizados
+CREATE TABLE IF NOT EXISTS reviews (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  reviewer_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  reviewee_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rating      INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+  title       TEXT NOT NULL,
+  comment     TEXT,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  type        TEXT NOT NULL DEFAULT 'job' CHECK (type IN ('job', 'service', 'company')),
+  company_id  INTEGER REFERENCES companies(id) ON DELETE SET NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reviews_reviewee ON reviews(reviewee_id);
+CREATE INDEX IF NOT EXISTS idx_reviews_company ON reviews(company_id);
+
+-- Perfil e reputação de trabalhadores/freelancers
+CREATE TABLE IF NOT EXISTS worker_profiles (
+  user_id     INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  bio         TEXT,
+  hourly_rate INTEGER,
+  skills      TEXT NOT NULL DEFAULT '[]',
+  completed_jobs INTEGER NOT NULL DEFAULT 0,
+  average_rating REAL NOT NULL DEFAULT 0,
+  total_ratings INTEGER NOT NULL DEFAULT 0,
+  created_at  TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at  TEXT NOT NULL DEFAULT (datetime('now'))
+);
 
 -- Eventos de uso (sem IP, sem dados pessoais)
 CREATE TABLE IF NOT EXISTS events (

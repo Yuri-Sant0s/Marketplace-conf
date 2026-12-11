@@ -30,6 +30,11 @@ function passwordProblem(pw) {
   if (!/[a-zA-Z]/.test(pw) || !/\d/.test(pw)) return 'Use letras e números na senha.';
   return null;
 }
+function roleProblem(role) {
+  if (typeof role !== 'string') return 'Tipo de papel inválido.';
+  if (!['buscador','anunciante','admin','freelancer'].includes(role)) return 'Papel deve ser: buscador, anunciante, admin ou freelancer.';
+  return null;
+}
 function createSession(res, userId) {
   const id = crypto.randomBytes(32).toString('hex');
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5);

@@ -207,8 +207,233 @@ router.post('/denunciar', limit('report', 5, 3_600_000), csrfCheck, spamCheck(3)
 });
 
 // ---------- Comparação ----------
-router.get('/comparar', (req, res) => {
-  const ids = [...new Set(String(req.query.ids || '').split(',').map((x) => parseInt(x, 10)).filter(Boolean))].slice(0, 4);
+router.get('/freelancers', (req, res) => {
+  const p = {
+    q: U.text(req.query.q, 100) || '',
+    categoria: arr(q.categoria).slice(0, 10),
+    min_rating: U.intOrNull(req.query.min_rating, { min: 1, max: 5 }),
+    min_completed: U.intOrNull(req.query.min_completed, { min: 0 }),
+    order: ['reputation', 'rating', 'completed', 'nome'].includes(q.ordem) ? q.ordem : 'reputation',
+    page: parseInt(q.page, 10) || 1,
+    limit: Math.min(20, parseInt(q.limit || 10)),
+  };
+  const result = D.getTopFreelancers(p);
+
+  // Get filter options
+  const allFreelancers = D.getTopFreelancers({ ...p, min_rating: 0, min_completed: 0 });
+  const cats = [];
+
+  const baseQs = qsOf(p);
+  res.render('freelancer/list', { title: 'Freelancers', description: 'Encontre freelancers e trabalhadores da cadeia têxtil',
+    canonical: '/freelancers', noindex: false, p, result, baseQs, filters: [], catOptions: [],
+    machineTypes: cat.MACHINE_TYPES, scripts: ['freelancer'], favIds: favSet(req) });
+});
+
+router.get('/freelancers/:id', (req, res, next) => {
+  const freelancer = D.getWorkerProfile(req.params.id);
+  if (!freelancer) return next();
+
+  const reviews = D.getFreelancerReviews(req.params.id, {
+    page: parseInt(req.query.page, 10) || 1,
+    limit: 10,
+  });
+
+  const reputation = D.calculateReputation(req.params.id);
+
+  const isOwner = req.user && freelancer.user_id === req.user.id;
+  const pa = D.publicAddress(freelancer);
+
+  if (freelancer.status !== 'aprovado' && !isOwner && !(req.user && req.user.role === 'admin')) return next();
+
+  // Check if viewing own profile - show edit form options
+  const canEdit = isOwner || (req.user && req.user.role === 'admin');
+
+  const sectors = {};
+  freelancer.machines && freelancer.machines.forEach((m) => {
+    const k = m.sector || 'Outros';
+    (sectors[k] = sectors[k] || []).push(m);
+  });
+
+  const stale = freelancer.availability_updated_at && (Date.now() - new Date(freelancer.availability_updated_at.replace(' ', 'T') + 'Z')) > 60 * 864e5;
+
+  const jsonld = { '@context': 'https://schema.org', '@type': 'Person', name: freelancer.name, url: `${config.baseUrl}/freelancer/${freelancer.slug}`,
+    description: freelancer.bio || undefined,
+    worksFor: { '@type': 'Organization', name: freelancer.name } };
+
+  res.render('freelancer/profile', { title: `${freelancer.name} — Perfil de Freelancer`, description: freelancer.bio || '',
+    canonical: '/freelancer/' + freelancer.slug, noindex: false, ogImage: null,
+    reputation, reviews, freelancer, pa, canEdit, sectors, stale, favIds: favSet(req),
+    scripts: ['freelancer-profile'], pre: { service: null } });
+});
+
+router.get('/minha-reputacao', requireLogin, (req, res) => {
+  if (req.user.role !== 'freelancer') return res.status(403).render('erro', { title: 'Acesso negado', code: 403, message: 'Esta área é apenas para freelancers.' });
+
+  const profile = D.getWorkerProfile(req.user.id);
+  const reputation = D.calculateReputation(req.user.id);
+
+  if (!profile) {
+    // Create profile if doesn't exist
+    D.createWorkerProfile(req.user.id);
+    profile.reputation = D.calculateReputation(req.user.id);
+  } else {
+    profile.reputation = reputation;
+  }
+
+  // Get recent reviews
+  const reviews = D.getFreelancerReviews(req.user.id, { page: 1, limit: 5 });
+
+  // Get recent quote requests that were responded to
+  const recentJobs = db.prepare(
+    `SELECT qr.*, s.name AS service_name FROM quote_requests qr
+     LEFT JOIN services s ON qr.service_id=s.id
+     WHERE qr.user_id=? AND qr.status='respondido'
+     ORDER BY qr.created_at DESC LIMIT 5`
+  ).all(req.user.id);
+
+  res.render('freelancer/reputation', { title: 'Minha Reputação', description: 'Sua reputação e estatísticas como freelancer',
+    canonical: '/minha-reputacao', noindex: false, profile, reputation, reviews, recentJobs,
+    scripts: ['freelancer-reputation'] });
+});
+
+router.get('/demandas', requireLogin, (req, res) => {
+  if (req.user.role !== 'freelancer') return res.status(403).render('erro', { title: 'Acesso negado', code: 403, message: 'Esta área é apenas para freelancers.' });
+
+  const profile = D.getWorkerProfile(req.user.id);
+  if (!profile) return res.render('erro', { title: 'Perfil incompleto', code: 400, message: 'Complete seu perfil de freelancer primeiro.' });
+
+  // Get available demands/quote requests that haven't been assigned yet
+  const demands = db.prepare(
+    `SELECT qr.id, qr.name, qr.email, qr.phone, qr.quantity, qr.message, qr.created_at,
+      c.name AS company_name, c.slug AS company_slug, s.name AS service_name,
+      (SELECT COUNT(*) FROM favorites WHERE company_id=c.id) AS favorites_count
+    FROM quote_requests qr
+    JOIN companies c ON qr.company_id=c.id
+    LEFT JOIN services s ON qr.service_id=s.id
+    WHERE qr.status='novo' AND c.status='aprovado'
+    ORDER BY qr.created_at ASC
+    LIMIT 20`
+  ).all();
+
+  res.render('freelancer/demandas', { title: 'Demandas Disponíveis', description: 'Demandas disponíveis para atendimento',
+    canonical: '/demandas', noindex: false, profile, demands, scripts: ['freelancer-demandas'] });
+});
+
+router.post('/demandas/:id/aceitar', requireLogin, (req, res) => {
+  if (req.user.role !== 'freelancer') return res.status(403).json({ error: 'Acesso negado' });
+
+  const demandId = parseInt(req.params.id);
+  const demand = db.prepare('SELECT * FROM quote_requests WHERE id=?').get(demandId);
+
+  if (!demand) return res.status(404).render('erro', { title: 'Demanda não encontrada', code: 404, message: 'Esta demanda não existe.' });
+  if (demand.status !== 'novo') return res.status(400).render('erro', { title: 'Demanda já processada', code: 400, message: 'Esta demanda já foi atendida ou arquivada.' });
+
+  // Update the quote request to assign to freelancer and mark as respondido
+  db.prepare('UPDATE quote_requests SET status=?, user_id=? WHERE id=?')
+    .run('respondido', req.user.id, demandId);
+
+  // Update freelancer stats
+  const wp = db.prepare('SELECT * FROM worker_profiles WHERE user_id=?').get(req.user.id);
+  if (wp) {
+    const newCompleted = (wp.completed_jobs || 0) + 1;
+    const newTotalRatings = (wp.total_ratings || 0) + 1;
+    const newAverage = Math.round(((wp.average_rating || 0) * (wp.total_ratings || 0) + 5) / newTotalRatings * 100) / 100; // Assuming 5-star rating
+
+    db.prepare('UPDATE worker_profiles SET completed_jobs=?, total_ratings=?, average_rating=?, updated_at=? WHERE user_id=?')
+      .run(newCompleted, newTotalRatings, newAverage, new Date().toISOString(), req.user.id);
+  } else {
+    D.createWorkerProfile(req.user.id, { completed_jobs: 1, average_rating: 5 });
+  }
+
+  // Send notification to company (optional)
+  if (demand.owner_id) {
+    const company = db.prepare('SELECT u.email,u.name FROM users u WHERE id=?').get(demand.owner_id);
+    if (company) {
+      sendMail({ to: company.email, subject: `Novo freelancer aceitou sua solicitação — ${config.siteName}`,
+        text: `Olá, ${company.name}!\\n\\n${req.user.name} aceitou sua solicitação de orçamento para: ${demand.message.slice(0, 200)}...\\n\\nVeja mais no seu painel: ${config.baseUrl}/painel` }).catch(() => {});
+    }
+  }
+
+  res.redirect(303, `/demandas?ok=aceito#demanda-${demandId}`);
+});
+
+router.post('/demandas/:id/recusar', requireLogin, (req, res) => {
+  if (req.user.role !== 'freelancer') return res.status(403).json({ error: 'Acesso negado' });
+
+  const demandId = parseInt(req.params.id);
+  const demand = db.prepare('SELECT * FROM quote_requests WHERE id=?').get(demandId);
+
+  if (!demand) return res.status(404).render('erro', { title: 'Demanda não encontrada', code: 404, message: 'Esta demanda não existe.' });
+
+  // Mark as arquivado (archived)
+  db.prepare('UPDATE quote_requests SET status=? WHERE id=?').run('arquivado', demandId);
+
+  res.redirect(303, `/demandas?ok=recusado#demanda-${demandId}`);
+});
+
+// Reviews routes
+router.post('/freelancers/:id/resenha', requireLogin, csrfCheck, spamCheck(5), (req, res) => {
+  const b = req.body;
+  const revieweeId = parseInt(req.params.id);
+
+  // Validate rating
+  const rating = U.intOrNull(b.rating, { min: 1, max: 5 });
+  if (!rating) return res.status(422).render('erro', { title: 'Resenha inválida', code: 422, message: 'Informe uma classificação de 1 a 5 estrelas.' });
+
+  const title = U.text(b.title, 200);
+  const comment = U.text(b.comment, 1000);
+
+  if (!title) return res.status(422).render('erro', { title: 'Resenha inválida', code: 422, message: 'Informe um título para a resenha.' });
+
+  // Check if user already reviewed this freelancer
+  const existing = db.prepare('SELECT id FROM reviews WHERE reviewer_id=? AND reviewee_id=?').get(req.user.id, revieweeId);
+  if (existing) return res.status(400).render('erro', { title: 'Resenha já existente', code: 400, message: 'Você já avaliou este freelancer anteriormente.' });
+
+  // Add the review
+  const result = D.addReview(req.user.id, revieweeId, rating, title, comment, 'job', b.company_id ? parseInt(b.company_id) : null);
+
+  res.redirect(303, `/freelancers/${revieweeId}?resenha=ok#resenhas`);
+});
+
+router.get('/admin/reputacao', requireRole('admin'), (req, res) => {
+  const filter = req.query.tipo || 'all'; // all, top, low
+
+  let where = '', args = [];
+  if (filter === 'top') {
+    where = "u.role='freelancer' AND wp.total_ratings >= 3";
+    args = [];
+    order = 'wp.score DESC';
+  } else if (filter === 'low') {
+    where = "u.role='freelancer' AND wp.total_ratings > 0";
+    order = 'wp.score ASC';
+  }
+
+  const countWhere = where ? `WHERE ${where}` : '';
+  const total = db.prepare(`SELECT COUNT(*) n FROM users u JOIN worker_profiles wp ON wp.user_id=u.id ${countWhere}`).get(...args).n;
+
+  const freelancers = db.prepare(
+    `SELECT u.id,u.name,u.email,wp.hourly_rate,wp.skills,wp.completed_jobs,wp.average_rating,wp.total_ratings,wp.score,
+      (SELECT COUNT(*) FROM reviews r WHERE r.reviewee=u.id AND r.type='job') AS review_count
+    FROM users u JOIN worker_profiles wp ON wp.user_id=u.id ${countWhere}
+    ORDER BY wp.score DESC LIMIT 20`
+  ).all(...args);
+
+  // Stats
+  const stats = {
+    totalFreelancers: db.prepare("SELECT COUNT(*) n FROM users WHERE role='freelancer'").get().n,
+    withProfile: db.prepare("SELECT COUNT(*) n FROM worker_profiles").get().n,
+    activeThisMonth: db.prepare("SELECT COUNT(*) n FROM workers WHERE created_at >= date('now','-30 day')").get().n, // placeholder
+  };
+
+  const topRated = db.prepare(
+    `SELECT r.reviewee_id, AVG(r.rating) as avg_rating, COUNT(*) as n_reviews
+     FROM reviews r WHERE r.type='job' GROUP BY r.reviewee_id HAVING n_reviews >= 3 ORDER BY avg_rating DESC LIMIT 10`
+  ).all();
+
+  res.render('admin/reputacao', { title: 'Relatório de Reputação', description: 'Relatório completo de reputação e freelancers',
+    canonical: '/admin/reputacao', noindex: false, filter, freelancers, stats, topRated,
+    scripts: ['admin-reputacao'] });
+});
   const rows = ids.length ? D.attachCategories(db.prepare(`${D.BASE_SELECT} WHERE c.status='aprovado' AND c.id IN (${ids.map(() => '?').join(',')})`).all(...ids)) : [];
   rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const full = rows.map((r) => {

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Freelancers — Pesponto</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/freelancer.css">
+</head>
+<body>
+  <nav class="main-nav">
+    <div class="logo">Pesponto</div>
+    <ul>
+      <li><a href="/">Início</a></li>
+      <li><a href="/confeccoes">Confecções</a></li>
+      <li><a href="/freelancers">Freelancers</a></li>
+      <li><a href="/servicos">Serviços</a></li>
+      <li><a href="/produtos">Produtos</a></li>
+    </ul>
+  </nav>
+
+  <main class="container">
+    <header class="page-header">
+      <h1>Freelancers & Trabalhadores</h1>
+      <p>Encontre profissionais qualificados da cadeia têxtil</p>
+    </header>
+
+    <section class="filters">
+      <div class="filter-group">
+        <label>Ordenar por:</label>
+        <select id="sortBy" onchange="this.form.submit()">
+          <option value="reputation" <%= p.order === 'reputation' || !p.order ? 'selected' : '' }}>Reputação</option>
+          <option value="rating" <%= p.order === 'rating' ? 'selected' : '' }}>Classificação</option>
+          <option value="completed" <%= p.order === 'completed' ? 'selected' : '' }}>Trabalhos Concluídos</option>
+          <option value="nome" <%= p.order === 'nome' ? 'selected' : '' }}>Nome</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>Mín. Avaliação:</label>
+        <select id="minRating" onchange="this.form.submit()">
+          <option value="">Todas</option>
+          <option value="1" <%= p.min_rating === '1' ? 'selected' : '' }}>★ 1</option>
+          <option value="2" <%= p.min_rating === '2' ? 'selected' : '' }}>★ 2</option>
+          <option value="3" <%= p.min_rating === '3' ? 'selected' : '' }}>★ 3</option>
+          <option value="4" <%= p.min_rating === '4' ? 'selected' : '' }}>★ 4</option>
+          <option value="5" <%= p.min_rating === '5' ? 'selected' : '' }}>★ 5</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>Mín. Trabalhos:</label>
+        <select id="minCompleted" onchange="this.form.submit()">
+          <option value="">Todos</option>
+          <option value="1" <%= p.min_completed === '1' ? 'selected' : '' }}>1+</option>
+          <option value="5" <%= p.min_completed === '5' ? 'selected' : '' }}>5+</option>
+          <option value="10" <%= p.min_completed === '10' ? 'selected' : '' }}>10+</option>
+        </select>
+      </div>
+    </section>
+
+    <div class="results-count">
+      <p>Total: <%= result.total %> freelancers encontrados</p>
+    </div>
+
+    <div class="freelancers-grid">
+      <% if (result.rows.length === 0) { %>
+        <div class="no-results">
+          <p>Nenhum freelancer encontrado com os filtros atuais.</p>
+          <p>Tente remover alguns filtros para ver mais opções.</p>
+        </div>
+      <% } %>
+
+      <% result.rows.forEach((freelancer) => { %>
+        <article class="freelancer-card">
+          <div class="freelancer-header">
+            <img src="<%= freelancer.user.photo || '/images/default-avatar.png' %>" alt="<%= freelancer.user.name %>" class="avatar">
+            <div class="freelancer-info">
+              <h3><%= freelancer.user.name %></h3>
+              <div class="reputation-bar">
+                <span class="score"><%= freelancer.score %></span>
+                <span class="stars">
+                  <% for (let i = 1; i <= 5; i++) { %>
+                    <span class="star <%= i <= freelancer.average_rating ? 'filled' : '' %">★</span>
+                  <% } %>
+                </span>
+                <span class="rating-count">(<%= freelancer.total_ratings %> avaliações)</span>
+              </div>
+              <div class="badges">
+                <% if (freelancer.completed_jobs > 0) { %>
+                  <span class="badge <%= freelancer.completed_jobs >= 10 ? 'gold' : 'silver' %>">
+                    <%= freelancer.completed_jobs %> trabalhos
+                  </span>
+                <% } %>
+              </div>
+            </div>
+          </div>
+
+          <div class="freelancer-details">
+            <% if (freelancer.hourly_rate) { %>
+              <p class="hourly-rate">R$ <%= Number(freelancer.hourly_rate).toLocaleString() ?>/h</p>
+            <% } %>
+            <% if (freelancer.skills && freelancer.skills !== '[]') { %>
+              <div class="skills-tags">
+                <% JSON.parse(freelancer.skills).forEach((skill) => { %>
+                  <span class="skill-tag"><%= skill %></span>
+                <% }) %>
+              </div>
+            <% } %>
+          </div>
+
+          <div class="freelancer-actions">
+            <a href="/freelancers/<%= freelancer.user.id %>" class="btn btn-small">Ver Perfil</a>
+            <% if (!req.user || req.user.id !== freelancer.user.id) { %>
+              <% if (req.user && req.user.role === 'admin') { %>
+                <a href="/admin/usuarios/<%= freelancer.user.id %>/editar" class="btn btn-small btn-outline">Editar</a>
+              <% } %>
+            <% } %>
+          </div>
+        </article>
+      <% }) %>
+    </div>
+
+    <nav class="pagination">
+      <% const totalPages = result.pages %>
+      <% if (result.page > 1) { %>
+        <a href="?page=<%= result.page - 1 %>&<%= baseQs %>" class="prev">Anterior</a>
+      <% } %>
+      <% if (result.page < totalPages) { %>
+        <a href="?page=<%= result.page + 1 %>&<%= baseQs %>" class="next">Próximo</a>
+      <% } %>
+    </nav>
+  </main>
+
+  <footer>
+    <p>Pesponto — Mercado de confecções e têxtil</p>
+  </footer>
+
+  <script src="/js/main.js"></script>
+  <script src="/js/freelancer.js"></script>
+</body>
+</html>

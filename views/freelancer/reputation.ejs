@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Minha Reputação — Pesponto</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/freelancer.css">
+</head>
+<body>
+  <nav class="main-nav">
+    <div class="logo">Pesponto</div>
+    <ul>
+      <li><a href="/">Início</a></li>
+      <% if (req.user.role !== 'admin') { %>
+        <li><a href="/freelancers">Freelancers</a></li>
+      <% } %>
+      <% if (req.user.role === 'admin') { %>
+        <li><a href="/admin/reputacao">Admin</a></li>
+      <% } %>
+    </ul>
+  </nav>
+
+  <main class="container">
+    <header class="page-header">
+      <h1>Minha Reputação</h1>
+      <p>Suas estatísticas e histórico como freelancer</p>
+    </header>
+
+    <div reputation-summary>
+      <% if (profile) { %>
+        <div class="reputation-card">
+          <h2>Pontuação Total: <%= reputation.score %></h2>
+
+          <div class="rating-breakdown">
+            <div class="rating-item">
+              <span>Classificação Média</span>
+              <span><%= reputation.rating %> / 5 estrelas</span>
+            </div>
+            <div class="rating-item">
+              <span>Trabalhos Concluídos</span>
+              <span><%= reputation.completed %> serviços</span>
+            </div>
+            <div class="rating-item">
+              <span>Total de Avaliações</span>
+              <span><%= reputation.total %></span>
+            </div>
+          </div>
+
+          <div class="progress-bars">
+            <div class="progress-label">Classificação</div>
+            <div class="progress-bar">
+              <div class="progress-fill" style="width: <%= (reputation.rating / 5) * 100 %>%"></div>
+            </div>
+            <div class="progress-label">Concluídos</div>
+            <div class="progress-bar">
+              <div class="progress-fill" style="width: <%= (reputation.completed / 50) * 100 %>%"></div>
+            </div>
+          </div>
+        </div>
+      <% } %>
+    </div>
+
+    <% if (profile) { %>
+    <section class="recent-activity">
+      <h2>Atividade Recente</h2>
+
+      <% if (reviews && reviews.rows.length > 0) { %>
+      <div class="reviews-activity">
+        <h3>Resenhas Recentes</h3>
+        <div class="activity-list">
+          <% reviews.rows.forEach((review) => { %>
+            <div class="activity-item">
+              <span class="activity-icon">★</span>
+              <div class="activity-details">
+                <strong>Nova resenha</strong>
+                <span class="activity-desc">Você recebeu <%= review.rating %> estrelas</span>
+              </div>
+            </div>
+          <% }) %>
+        </div>
+      </div>
+      <% } %>
+
+      <% if (recentJobs && recentJobs.length > 0) { %>
+      <div class="jobs-activity">
+        <h3>Últimos Trabalhos</h3>
+        <div class="activity-list">
+          <% recentJobs.forEach((job) => { %>
+            <div class="activity-item">
+              <span class="activity-icon">📋</span>
+              <div class="activity-details">
+                <strong>Orçamento:</strong> <%= job.service_name || 'Serviço' %>
+                <span class="activity-desc">De: <%= job.company_name %></span>
+              </div>
+            </div>
+          <% }) %>
+        </div>
+      </div>
+      <% } %>
+    </section>
+    <% } %>
+
+    <% if (profile && canEdit) { %>
+    <section class="profile-improvement">
+      <h2>Melhorar sua Reputação</h2>
+      <ul class="improvement-tips">
+        <li>Complete mais serviços para aumentar seus trabalhos concluídos</li>
+        <li>Peça aos clientes que avaliem seu trabalho após conclusão</li>
+        <li>Mantenha uma classificação média alta (4+ estrelas)</li>
+        <li>Seja rápido e comunicativo nas respostas</li>
+      </ul>
+    </section>
+    <% } %>
+  </main>
+
+  <footer>
+    <p>Pesponto — Mercado de confecções e têxtil</p>
+  </footer>
+
+  <script src="/js/main.js"></script>
+  <script src="/js/freelancer.js"></script>
+</body>
+</html>

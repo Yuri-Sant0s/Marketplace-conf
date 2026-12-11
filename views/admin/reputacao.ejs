@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Relatório de Reputação — Administração</title>
+  <link rel="stylesheet" href="/css/style.css">
+  <link rel="stylesheet" href="/css/admin.css">
+</head>
+<body>
+  <nav class="main-nav admin-nav">
+    <div class="logo">Pesponto Admin</div>
+    <ul>
+      <li><a href="/admin">Painel</a></li>
+      <li><a href="/admin/empresas">Empresas</a></li>
+      <li><a href="/admin/usuarios">Usuários</a></li>
+      <li><a href="/admin/reputacao">Reputação</a></li>
+      <li><a href="/admin/relatorios">Relatórios</a></li>
+    </ul>
+  </nav>
+
+  <main class="container">
+    <header class="page-header">
+      <h1>Relatório de Reputação</h1>
+      <p>Visão geral dos freelancers e suas classificações</p>
+    </header>
+
+    <section class="filter-bar">
+      <div class="filter-group">
+        <label>Filtrar por:</label>
+        <select id="filterType" onchange="applyFilter()">
+          <option value="all" <%= filter === 'all' ? 'selected' : '' }}>Todos</option>
+          <option value="top" <%= filter === 'top' ? 'selected' : '' }}>Top Avaliados</option>
+          <option value="low" <%= filter === 'low' ? 'selected' : '' }}>Baixa Reputação</option>
+          <option value="active" <%= filter === 'active' ? 'selected' : '' }}>Mais Ativos</option>
+        </select>
+      </div>
+      <div class="filter-group">
+        <label>Ordenar por:</label>
+        <select id="sortBy" onchange="applyFilter()">
+          <option value="score" <%= sortBy === 'score' ? 'selected' : '' }}>Pontuação</option>
+          <option value="rating" <%= sortBy === 'rating' ? 'selected' : '' }}>Classificação Média</option>
+          <option value="completed" <%= sortBy === 'completed' ? 'selected' : '' }}>Trabalhos</option>
+          <option value="name" <%= sortBy === 'name' ? 'selected' : '' }}>Nome</option>
+        </select>
+      </div>
+    </section>
+
+    <div class="stats-summary">
+      <div class="stat-card">
+        <strong><%= totalFreelancers %></strong>
+        <span>Freelancers Cadastrados</span>
+      </div>
+      <div class="stat-card">
+        <strong><%= withProfile %></strong>
+        <span>Com Perfil Completo</span>
+      </div>
+      <div class="stat-card">
+        <strong>#{activeThisMonth || 0}</strong>
+        <span>Ativos nos Últimos 30 Dias</span>
+      </div>
+    </div>
+
+    <section class="freelancers-table">
+      <table>
+        <thead>
+          <tr>
+            <th>Nome</th>
+            <th>Pontuação</th>
+            <th>Classificação</th>
+            <th>Trabalhos</th>
+            <th>Avaliações</th>
+            <th>Tarifa/Hora</th>
+            <th>Ações</th>
+          </tr>
+        </thead>
+        <tbody>
+          <% freelancers.forEach((f) => { %>
+            <tr>
+              <td>
+                <img src="<%= f.user.photo || '/images/default-avatar.png' %>" alt="<%= f.user.name %>" class="thumb">
+                <%= f.user.name %>
+              </td>
+              <td><strong><%= f.score %></strong></td>
+              <td>
+                <div class="stars-small">
+                  <% for (let i = 1; i <= 5; i++) { %>
+                    <span class="star <%= i <= f.average_rating ? 'filled' : '' %>">★</span>
+                  <% } %>
+                </div>
+                <span class="avg-rating">(<%= f.average_rating %>)</span>
+              </td>
+              <td><%= f.completed_jobs %></td>
+              <td><%= f.total_ratings %></td>
+              <td>R$ <%= Number(f.hourly_rate || 0).toLocaleString() %></td>
+              <td>
+                <% if (req.user && req.user.role === 'admin') { %>
+                  <a href="/admin/usuarios/<%= f.user.id %>" class="btn btn-small">Ver Perfil</a>
+                <% } %>
+              </td>
+            </tr>
+          <% }) %>
+        </tbody>
+      </table>
+    </section>
+
+    <% if (topRated && topRated.length > 0) { %>
+    <section class="top-rated-section">
+      <h2>Top 10 Mais Avaliados (3+ avaliações)</h2>
+      <div class="top-rated-list">
+        <% topRated.forEach((tr) => { %>
+          <% const f = freelancers.find((f) => f.user_id === tr.reviewee_id) %>
+          <div class="top-rated-item">
+            <img src="/images/default-avatar.png" alt="">
+            <div class="details">
+              <strong><%= f ? f.user.name : 'Usuário' %></strong>
+              <span class="avg-rating">(<%= tr.avg_rating.toFixed(1) %> / 5 - <%= tr.n_reviews %> resenhas)</span>
+            </div>
+          </div>
+        <% }) %>
+      </div>
+    </section>
+    <% } %>
+  </main>
+
+  <footer>
+    <p>Pesponto — Painel Administrativo</p>
+  </footer>
+
+  <script src="/js/main.js"></script>
+  <script src="/js/admin.js"></script>
+  <script>
+    function applyFilter() {
+      const filter = document.getElementById('filterType').value;
+      const sortBy = document.getElementById('sortBy').value;
+      // Submit form or navigate
+      window.location.href = '/?filter=' + filter + '&sort=' + sortBy;
+    }
+  </script>
+</body>
+</html>
