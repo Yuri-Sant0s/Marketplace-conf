@@ -433,7 +433,6 @@ router.get('/admin/reputacao', requireRole('admin'), (req, res) => {
   res.render('admin/reputacao', { title: 'Relatório de Reputação', description: 'Relatório completo de reputação e freelancers',
     canonical: '/admin/reputacao', noindex: false, filter, freelancers, stats, topRated,
     scripts: ['admin-reputacao'] });
-});
   const rows = ids.length ? D.attachCategories(db.prepare(`${D.BASE_SELECT} WHERE c.status='aprovado' AND c.id IN (${ids.map(() => '?').join(',')})`).all(...ids)) : [];
   rows.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
   const full = rows.map((r) => {
