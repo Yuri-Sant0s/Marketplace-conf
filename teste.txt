@@ -1,0 +1,1 @@
+Para entrar como administrador, use admin@pesponto.example com a senha Demo@1234. Para testar o painel de uma empresa, use anunciante@pesponto.example com a mesma senha. Para testar como comprador, use buscador@pesponto.example.    
