@@ -92,7 +92,7 @@ router.get('/', (req, res) => {
   const banners = db.prepare('SELECT * FROM banners WHERE active=1 ORDER BY position,id LIMIT 3').all();
   res.render('home', { banners, title: 'Encontre a confecção certa para produzir suas peças', home: true, canonical: '/', description: res.locals.site.hero_subtitle,
     featured, newest, popularCats, services, spec, quick, favIds: favSet(req), scripts: ['inicio'] });
-}
+});
 router.get('/categoria/:slug', (req, res) => res.redirect(301, '/confeccoes?categoria=' + encodeURIComponent(req.params.slug)));
 
 router.get('/confeccoes', async (req, res) => {
