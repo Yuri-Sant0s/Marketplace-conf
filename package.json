@@ -26,8 +26,11 @@
     "nodemailer": "^10.2.1",
     "sharp": "^0.35.5"
   },
+
+  "allowScripts": {
+  "better-sqlite3": true
+},
   "private": true,
-  "engines": {
-    "node": ">=22"
-  }
+"engines": { "node": "22.x" 
+  } 
 }
